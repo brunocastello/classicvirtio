@@ -1,55 +1,46 @@
 name: Build Classic Virtio drivers
 
+# UTM fork: builds with Apple's Universal Interfaces & Libraries 3.x pinned
+# from brunocastello/iWordle (as QemuMacDrivers does), no release upload.
 on:
   push:
-    # Build for non-release tags only
     branches:
       - "**"
-    tags:
-      - "!v*"
+  workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
     name: Classic Virtio drivers build
-    container:
-      image: ghcr.io/autc04/retro68
-      env:
-        INTERFACES: universal
-        INTERFACESFILE: "${{ secrets.INTERFACESFILE }}"
     steps:
       - name: Checkout Classic Virtio drivers
         uses: actions/checkout@v4
 
-      - name: Configure Interfaces
-        run: /Retro68-build/bin/docker-entrypoint.sh
+      - name: Checkout Universal Interfaces
+        uses: actions/checkout@v4
+        with:
+          repository: brunocastello/iWordle
+          ref: 7483dbeddd5d8c9d73bb362c24ad70ce5d6d7f45
+          path: sdk
+          sparse-checkout: third_party/InterfacesAndLibraries
 
       - name: Build drivers
-        run: make
+        run: |
+          docker pull -q ghcr.io/autc04/retro68
+          echo "Retro68 image: $(docker image inspect --format '{{index .RepoDigests 0}}' ghcr.io/autc04/retro68)"
+          docker run --rm -v "$PWD:/src" -w /src -i ghcr.io/autc04/retro68 /bin/bash <<'EOF'
+          set -e
+          /Retro68-build/bin/interfaces-and-libraries.sh /Retro68-build/toolchain /src/sdk/third_party/InterfacesAndLibraries
+          make classic ndrv
+          ls -l build/classic build/ndrv
+          strings build/ndrv/ndrvloader | grep -c VirtioSerial
+          EOF
 
       - name: Store artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: classicvirtio-drivers-latest
+          name: classicvirtio-drivers
           path: |
             build/classic/declrom
             build/ndrv/ndrvloader
-
-      - name: Prepare pre-release from artifacts
-        uses: actions/download-artifact@v4
-        with:
-          name: classicvirtio-drivers-latest
-          path: archive
-
-      - name: Archive pre-release
-        run: cd archive && zip -r ../classicvirtio-drivers-latest.zip .
-
-      - name: Upload pre-release
-        if: "${{ github.ref_name == 'main' }}"
-        uses: "crowbarmaster/GH-Automatic-Releases@latest"
-        with:
-          repo_token: "${{ secrets.GITHUB_TOKEN }}"
-          prerelease: true
-          automatic_release_tag: "latest"
-          title: "Development Build"
-          files: classicvirtio-drivers-latest.zip
+            build/ndrv/ndrv-console
